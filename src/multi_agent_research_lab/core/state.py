@@ -16,11 +16,13 @@ class ResearchState(BaseModel):
     request: ResearchQuery
     iteration: int = 0
     route_history: list[str] = Field(default_factory=list)
+    next_route: str | None = None
 
     sources: list[SourceDocument] = Field(default_factory=list)
     research_notes: str | None = None
     analysis_notes: str | None = None
     final_answer: str | None = None
+    critique_notes: str | None = None
 
     agent_results: list[AgentResult] = Field(default_factory=list)
     trace: list[dict[str, Any]] = Field(default_factory=list)

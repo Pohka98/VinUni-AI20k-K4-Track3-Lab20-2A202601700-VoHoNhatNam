@@ -113,5 +113,39 @@ Cách khắc phục (chọn 1 trong 3):
 
 Mỗi nhóm trả lời 2 câu:
 
-1. Case nào nên dùng multi-agent? Vì sao?
-2. Case nào không nên dùng multi-agent? Vì sao?
+1. **Case nào nên dùng multi-agent? Vì sao?**
+
+   Các câu hỏi nghiên cứu dài, cần tổng hợp nhiều nguồn có khả năng mâu thuẫn nhau, và câu trả
+   lời sai có chi phí cao (báo cáo kỹ thuật, due diligence, phân tích thị trường). Lý do:
+   decomposition tạo ra nhu cầu thông tin/kiểm chứng thực sự khác nhau — Researcher cần recall
+   rộng, Analyst cần đối chiếu độc lập, Critic cần kiểm tra không bị "thuyết phục" bởi context
+   đã dùng để viết. Trong benchmark của lab (xem `reports/benchmark_report.md`), multi-agent chỉ
+   đáng chi phí thêm latency/cost khi nó thực sự nâng citation coverage hoặc bắt được lỗi mà
+   baseline bỏ sót — đúng như topic 01 của corpus offline đặt vấn đề.
+
+2. **Case nào không nên dùng multi-agent? Vì sao?**
+
+   Câu hỏi ngắn, có câu trả lời rõ ràng, ít cần đối chiếu nguồn (FAQ, tra cứu 1 fact, viết lại
+   văn bản). Multi-agent thêm 3-4 lệnh gọi LLM và nhiều round-trip supervisor mà không tạo thêm
+   giá trị — chỉ tăng latency và cost tuyến tính mà không tăng quality. Baseline một agent là đủ
+   và benchmark của lab cho thấy rõ: khi Researcher không tìm được nguồn liên quan (case
+   "GraphRAG" ngoài phạm vi corpus offline), cả hai kiến trúc đều fail như nhau — multi-agent
+   không "cứu" được một pipeline thiếu dữ liệu đầu vào tốt, nó chỉ thêm overhead điều phối.
+
+## Failure mode quan sát được và cách fix
+
+**Failure mode**: khi câu hỏi nằm ngoài phạm vi corpus offline (vd. "GraphRAG" — corpus chỉ chứa
+kiến thức về kiến trúc multi-agent, không có GraphRAG), `SearchClient._search_offline_corpus`
+không tìm được document nào overlap với query tokens. `ResearcherAgent` raise
+`AgentExecutionError`, `Supervisor` retry researcher một lần nữa (vẫn fail vì corpus không đổi),
+rồi sau `MAX_RETRIES_PER_STAGE=2` lần fail thì route `done` — workflow dừng có kiểm soát với
+`final_answer=None` và `state.errors` ghi rõ lý do, thay vì crash hoặc lặp vô hạn.
+
+**Cách fix / cải thiện**: retry một truy vấn giống hệt nhau không giúp ích khi nguyên nhân là
+*thiếu dữ liệu*, không phải lỗi tạm thời — nên bounded-retry chỉ hợp lý cho lỗi network/provider
+(đã áp dụng qua `tenacity` trong `LLMClient`), không hợp lý cho "no sources found". Cải thiện khả
+thi: (1) khi retry researcher, đổi search strategy (vd. mở rộng bằng cách bỏ bớt token lọc, hoặc
+thử `Tavily` thật nếu có key) thay vì gọi lại y hệt; (2) khi supervisor route `done` vì fail liên
+tục, để `WriterAgent` chạy một pass "graceful degradation" trả lời rằng hệ thống không tìm được
+nguồn đáng tin cậy, thay vì trả `final_answer=None` hoàn toàn — tốt hơn cho UX dù chất lượng thấp
+hơn một câu trả lời có nguồn.
